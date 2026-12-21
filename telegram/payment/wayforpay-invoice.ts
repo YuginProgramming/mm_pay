@@ -56,6 +56,13 @@ const SUBSCRIPTION_CONTINUE_CHECKOUT_CALLBACK = "subscription_continue_checkout"
 const SUBSCRIPTION_RECREATE_CHECKOUT_CALLBACK = "subscription_recreate_checkout";
 const SUBSCRIPTION_RENEW_NOW_CALLBACK = "subscription_renew_now";
 
+/** Згода на регулярні платежі — рахунок WayForPay створюється лише після неї. */
+const WFP_REGULAR_CONSENT_MONTHLY = "wfp_reg_ok:m";
+const WFP_REGULAR_CONSENT_YEARLY = "wfp_reg_ok:y";
+const WFP_REGULAR_CONSENT_RENEW = "wfp_reg_ok:rn";
+const WFP_REGULAR_CONSENT_CONTINUE = "wfp_reg_ok:ct";
+const WFP_REGULAR_CONSENT_RECREATE = "wfp_reg_ok:rc";
+
 /**
  * Довге повідомлення: кнопка «потрібен email», застаріла кнопка «Оплатити» без email у профілі.
  */
@@ -123,44 +130,82 @@ function buildLegacyCheckoutCreatedMessageUa(price: number, orderReference: stri
   );
 }
 
-function buildMonthlySubscriptionCheckoutMessageUa(
-  price: number,
-  orderReference: string,
-): string {
-  return (
-    `Щомісячна підписка WayForPay — ${price} грн/міс за доступ до навчального продукту ` +
-    "«Multimasking Learning Project».\n\n" +
-    "Перше списання — зараз; наступні — автоматично щомісяця, поки підписка активна.\n\n" +
-    "Натисніть кнопку нижче, щоб перейти до оформлення на WayForPay.\n\n" +
-    "Після першої оплати підтвердження зазвичай надходить протягом 1-2 хвилин. " +
-    "Не створюйте повторне оформлення, доки очікуєте результат.\n\n" +
-    `Номер замовлення: ${orderReference}`
-  );
-}
-
-function buildYearlySubscriptionCheckoutMessageUa(
-  price: number,
-  orderReference: string,
-): string {
-  return (
-    `Річна підписка WayForPay — ${price} грн/рік за доступ до навчального продукту ` +
-    "«Multimasking Learning Project».\n\n" +
-    "Перше списання — зараз; наступні — автоматично щороку, поки підписка активна.\n\n" +
-    "Натисніть кнопку нижче, щоб перейти до оформлення на WayForPay.\n\n" +
-    "Після першої оплати підтвердження зазвичай надходить протягом 1-2 хвилин. " +
-    "Не створюйте повторне оформлення, доки очікуєте результат.\n\n" +
-    `Номер замовлення: ${orderReference}`
-  );
-}
-
-function buildSubscriptionCheckoutMessageUa(
+function buildRecurringPaymentNoticeUa(
   planCode: ProductionSubscriptionPlanCode,
   price: number,
-  orderReference: string,
+  orderReference?: string,
 ): string {
+  const period = isYearlySubscriptionPlanCode(planCode) ? "щороку" : "щомісяця";
+  const lines = [
+    "Оформлення підписки MULTIMASKING",
+    `Навчальний продукт: ${MULTIMASKING_PRODUCT_NAME}`,
+    `Вартість: ${price} грн`,
+    `Періодичність: ${period}`,
+    "",
+    "Перше списання відбудеться під час оплати. Наступні платежі здійснюватимуться автоматично до моменту скасування підписки.",
+    "Ви можете скасувати автоматичне продовження підписки в будь-який час",
+  ];
+  if (orderReference) {
+    lines.push("", `Номер замовлення: ${orderReference}`);
+  }
+  return lines.join("\n");
+}
+
+function recurringConsentKeyboard(callbackData: string) {
+  return Markup.inlineKeyboard([
+    [Markup.button.callback("Погоджуюсь на регулярні платежі", callbackData)],
+  ]);
+}
+
+function recurringPayKeyboard(checkoutUrl: string) {
+  return Markup.inlineKeyboard([
+    [Markup.button.url("Перейти до оплати", checkoutUrl)],
+  ]);
+}
+
+async function priceUahForPlan(
+  planCode: ProductionSubscriptionPlanCode,
+): Promise<number> {
+  const pricing = await getYearlySubscriptionPricing();
   return isYearlySubscriptionPlanCode(planCode)
-    ? buildYearlySubscriptionCheckoutMessageUa(price, orderReference)
-    : buildMonthlySubscriptionCheckoutMessageUa(price, orderReference);
+    ? pricing.yearlyPriceUah
+    : pricing.monthlyPriceUah;
+}
+
+function asProductionPlanCode(
+  planCode: string | null | undefined,
+): ProductionSubscriptionPlanCode {
+  return planCode === YEARLY_SUBSCRIPTION_PLAN_CODE
+    ? YEARLY_SUBSCRIPTION_PLAN_CODE
+    : MONTHLY_SUBSCRIPTION_PLAN_CODE;
+}
+
+async function replyRecurringConsent(
+  ctx: Context,
+  planCode: ProductionSubscriptionPlanCode,
+  consentCallback: string,
+): Promise<void> {
+  const price = await priceUahForPlan(planCode);
+  await ctx.reply(
+    buildRecurringPaymentNoticeUa(planCode, price),
+    recurringConsentKeyboard(consentCallback),
+  );
+}
+
+async function presentRecurringPaymentLink(
+  ctx: Context,
+  planCode: ProductionSubscriptionPlanCode,
+  orderReference: string,
+  checkoutUrl: string,
+): Promise<void> {
+  const price = await priceUahForPlan(planCode);
+  const text = buildRecurringPaymentNoticeUa(planCode, price, orderReference);
+  const keyboard = recurringPayKeyboard(checkoutUrl);
+  try {
+    await ctx.editMessageText(text, keyboard);
+  } catch {
+    await ctx.reply(text, keyboard);
+  }
 }
 
 async function runMultimaskingCheckoutPrechecks(
@@ -270,6 +315,44 @@ async function handleMultimaskingSubscriptionCheckout(
     }
   }
 
+  await replyRecurringConsent(
+    ctx,
+    planCode,
+    isYearlySubscriptionPlanCode(planCode)
+      ? WFP_REGULAR_CONSENT_YEARLY
+      : WFP_REGULAR_CONSENT_MONTHLY,
+  );
+}
+
+async function fulfillNewSubscriptionCheckout(
+  ctx: Context,
+  planCode: ProductionSubscriptionPlanCode,
+): Promise<void> {
+  const chatId = ctx.from?.id;
+  if (chatId == null) return;
+
+  if (subscriptionFlags.subscriptionReturnFlowEnabled) {
+    const recovered = await recoverSubscriptionCheckout(String(chatId));
+    if (recovered.hasActiveOrder) {
+      const planLabel = describeSubscriptionPlanPeriodUa(recovered.planCode);
+      await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => {});
+      await ctx.reply(
+        `У вас уже є незавершене оформлення ${planLabel} підписки. Оберіть дію:`,
+        Markup.inlineKeyboard([
+          Markup.button.callback(
+            sparkleLabel("Продовжити оформлення"),
+            SUBSCRIPTION_CONTINUE_CHECKOUT_CALLBACK,
+          ),
+          Markup.button.callback(
+            sparkleLabel("Створити новий рахунок"),
+            SUBSCRIPTION_RECREATE_CHECKOUT_CALLBACK,
+          ),
+        ]),
+      );
+      return;
+    }
+  }
+
   const checkout = await createSubscriptionCheckout({
     userId: String(chatId),
     planCode,
@@ -284,16 +367,134 @@ async function handleMultimaskingSubscriptionCheckout(
     return;
   }
 
-  const pricing = await getYearlySubscriptionPricing();
-  const price = isYearlySubscriptionPlanCode(planCode)
-    ? pricing.yearlyPriceUah
-    : pricing.monthlyPriceUah;
+  await presentRecurringPaymentLink(
+    ctx,
+    planCode,
+    checkout.orderReference,
+    checkout.checkoutUrl,
+  );
+}
 
-  await ctx.reply(
-    buildSubscriptionCheckoutMessageUa(planCode, price, checkout.orderReference),
-    Markup.inlineKeyboard([
-      Markup.button.url(sparkleLabel("Оформити підписку"), checkout.checkoutUrl),
-    ]),
+async function replyRenewGateBlocked(
+  ctx: Context,
+  telegramId: string,
+): Promise<boolean> {
+  if (!subscriptionFlags.subscriptionModeEnabled) {
+    await ctx.reply(
+      "Режим підписок зараз вимкнено. Спробуйте пізніше або зверніться до підтримки.",
+    );
+    return true;
+  }
+
+  const gate = await gateMultimaskingCheckoutForTelegramId(telegramId);
+  if (gate.ok) return false;
+
+  if (gate.reason === "already_active_access") {
+    await ctx.reply(
+      await buildMultimaskingAlreadyActivePaymentMessageUa({
+        grantEndAt: gate.grantEndAtIso ? new Date(gate.grantEndAtIso) : null,
+        accessSource: gate.accessSource,
+        autoRenew: gate.autoRenew,
+      }),
+    );
+  } else if (gate.reason === "no_email") {
+    await ctx.reply(EMAIL_REQUIRED_BEFORE_PAYMENT_MESSAGE_UA);
+  } else if (gate.reason === "no_consent") {
+    const { text, extra } = buildPaymentNeedsConsentMessageAndKeyboard();
+    await ctx.reply(text, extra);
+  } else if ("rank" in gate) {
+    await ctx.reply(multimaskingIneligibleUserMessageUa(gate.rank));
+  } else {
+    await ctx.reply("Оплата недоступна. Перевірте /profile.");
+  }
+  return true;
+}
+
+async function fulfillRenewSubscriptionCheckout(ctx: Context): Promise<void> {
+  const chatId = ctx.from?.id;
+  if (chatId == null) return;
+  if (await replyRenewGateBlocked(ctx, String(chatId))) return;
+
+  const renewed = await renewSubscriptionCheckout({
+    userId: String(chatId),
+    planCode: MONTHLY_SUBSCRIPTION_PLAN_CODE,
+    forceNew: false,
+  });
+  if (!renewed.ok) {
+    await ctx.reply(
+      renewed.reason === "plan_not_found"
+        ? "План підписки не знайдено. Зверніться до підтримки."
+        : "Не вдалося створити рахунок на продовження. Спробуйте пізніше.",
+    );
+    return;
+  }
+
+  await presentRecurringPaymentLink(
+    ctx,
+    MONTHLY_SUBSCRIPTION_PLAN_CODE,
+    renewed.orderReference,
+    renewed.checkoutUrl,
+  );
+}
+
+async function fulfillContinueSubscriptionCheckout(ctx: Context): Promise<void> {
+  const chatId = ctx.from?.id;
+  if (chatId == null) return;
+
+  const recovered = await recoverSubscriptionCheckout(String(chatId));
+  if (!recovered.hasActiveOrder) {
+    await ctx.reply(
+      "Активний рахунок не знайдено. Створіть новий через кнопку «Створити новий рахунок».",
+    );
+    return;
+  }
+  if (!recovered.checkoutUrl) {
+    await ctx.reply(
+      "Знайдено незавершений платіж, але посилання недоступне. Створіть новий рахунок.",
+      Markup.inlineKeyboard([
+        Markup.button.callback(
+          sparkleLabel("Створити новий рахунок"),
+          SUBSCRIPTION_RECREATE_CHECKOUT_CALLBACK,
+        ),
+      ]),
+    );
+    return;
+  }
+
+  await presentRecurringPaymentLink(
+    ctx,
+    asProductionPlanCode(recovered.planCode),
+    recovered.orderReference,
+    recovered.checkoutUrl,
+  );
+}
+
+async function fulfillRecreateSubscriptionCheckout(ctx: Context): Promise<void> {
+  const chatId = ctx.from?.id;
+  if (chatId == null) return;
+
+  const recovered = await recoverSubscriptionCheckout(String(chatId));
+  const planCode = asProductionPlanCode(
+    recovered.hasActiveOrder ? recovered.planCode : null,
+  );
+  const recreated = await recreateSubscriptionCheckout({
+    userId: String(chatId),
+    planCode,
+  });
+  if (!recreated.ok) {
+    await ctx.reply(
+      recreated.reason === "plan_not_found"
+        ? "План підписки не знайдено. Зверніться до підтримки."
+        : "Не вдалося створити новий рахунок. Спробуйте пізніше.",
+    );
+    return;
+  }
+
+  await presentRecurringPaymentLink(
+    ctx,
+    planCode,
+    recreated.orderReference,
+    recreated.checkoutUrl,
   );
 }
 
@@ -383,60 +584,12 @@ export function registerWayForPayInvoiceHandlers(bot: Telegraf<Context>): void {
       }
       await ctx.answerCbQuery();
 
-      if (!subscriptionFlags.subscriptionModeEnabled) {
-        await ctx.reply(
-          "Режим підписок зараз вимкнено. Спробуйте пізніше або зверніться до підтримки.",
-        );
-        return;
-      }
+      if (await replyRenewGateBlocked(ctx, String(chatId))) return;
 
-      const gate = await gateMultimaskingCheckoutForTelegramId(String(chatId));
-      if (!gate.ok) {
-        if (gate.reason === "already_active_access") {
-          await ctx.reply(
-            await buildMultimaskingAlreadyActivePaymentMessageUa({
-              grantEndAt: gate.grantEndAtIso ? new Date(gate.grantEndAtIso) : null,
-              accessSource: gate.accessSource,
-              autoRenew: gate.autoRenew,
-            }),
-          );
-        } else if (gate.reason === "no_email") {
-          await ctx.reply(EMAIL_REQUIRED_BEFORE_PAYMENT_MESSAGE_UA);
-        } else if (gate.reason === "no_consent") {
-          const { text, extra } = buildPaymentNeedsConsentMessageAndKeyboard();
-          await ctx.reply(text, extra);
-        } else if ("rank" in gate) {
-          await ctx.reply(multimaskingIneligibleUserMessageUa(gate.rank));
-        } else {
-          await ctx.reply("Оплата недоступна. Перевірте /profile.");
-        }
-        return;
-      }
-
-      const renewed = await renewSubscriptionCheckout({
-        userId: String(chatId),
-        planCode: MONTHLY_SUBSCRIPTION_PLAN_CODE,
-        forceNew: false,
-      });
-      if (!renewed.ok) {
-        await ctx.reply(
-          renewed.reason === "plan_not_found"
-            ? "План підписки не знайдено. Зверніться до підтримки."
-            : "Не вдалося створити рахунок на продовження. Спробуйте пізніше.",
-        );
-        return;
-      }
-
-      await ctx.reply(
-        "Посилання на щомісячну підписку WayForPay сформовано.\n\n" +
-          "Перше списання — зараз; далі — автоматично щомісяця.\n\n" +
-          `Номер замовлення: ${renewed.orderReference}`,
-        Markup.inlineKeyboard([
-          Markup.button.url(
-            sparkleLabel("Оформити підписку"),
-            renewed.checkoutUrl,
-          ),
-        ]),
+      await replyRecurringConsent(
+        ctx,
+        MONTHLY_SUBSCRIPTION_PLAN_CODE,
+        WFP_REGULAR_CONSENT_RENEW,
       );
     } catch (err) {
       console.error("subscription renew callback:", err);
@@ -475,19 +628,10 @@ export function registerWayForPayInvoiceHandlers(bot: Telegraf<Context>): void {
         return;
       }
 
-      await ctx.reply(
-        `Знайшли незавершене оформлення ${describeSubscriptionPlanPeriodUa(recovered.planCode)} підписки. Продовжіть за наявним посиланням:\n\n` +
-          `Номер замовлення: ${recovered.orderReference}`,
-        Markup.inlineKeyboard([
-          Markup.button.url(
-            sparkleLabel("Продовжити оформлення"),
-            recovered.checkoutUrl,
-          ),
-          Markup.button.callback(
-            sparkleLabel("Створити новий рахунок"),
-            SUBSCRIPTION_RECREATE_CHECKOUT_CALLBACK,
-          ),
-        ]),
+      await replyRecurringConsent(
+        ctx,
+        asProductionPlanCode(recovered.planCode),
+        WFP_REGULAR_CONSENT_CONTINUE,
       );
     } catch (err) {
       console.error("subscription continue checkout callback:", err);
@@ -507,39 +651,86 @@ export function registerWayForPayInvoiceHandlers(bot: Telegraf<Context>): void {
       await ctx.answerCbQuery();
 
       const recovered = await recoverSubscriptionCheckout(String(chatId));
-      const planCode =
-        recovered.hasActiveOrder &&
-        recovered.planCode === YEARLY_SUBSCRIPTION_PLAN_CODE
-          ? YEARLY_SUBSCRIPTION_PLAN_CODE
-          : MONTHLY_SUBSCRIPTION_PLAN_CODE;
-
-      const recreated = await recreateSubscriptionCheckout({
-        userId: String(chatId),
-        planCode,
-      });
-      if (!recreated.ok) {
-        await ctx.reply(
-          recreated.reason === "plan_not_found"
-            ? "План підписки не знайдено. Зверніться до підтримки."
-            : "Не вдалося створити новий рахунок. Спробуйте пізніше.",
-        );
-        return;
-      }
-
-      const pricing = await getYearlySubscriptionPricing();
-      const price = isYearlySubscriptionPlanCode(planCode)
-        ? pricing.yearlyPriceUah
-        : pricing.monthlyPriceUah;
-
-      await ctx.reply(
-        `Створено нове оформлення ${describeSubscriptionPlanPeriodUa(planCode)} підписки (${price} грн).\n\n` +
-          `Номер замовлення: ${recreated.orderReference}`,
-        Markup.inlineKeyboard([
-          Markup.button.url(sparkleLabel("Оформити підписку"), recreated.checkoutUrl),
-        ]),
+      const planCode = asProductionPlanCode(
+        recovered.hasActiveOrder ? recovered.planCode : null,
       );
+      await replyRecurringConsent(ctx, planCode, WFP_REGULAR_CONSENT_RECREATE);
     } catch (err) {
       console.error("subscription recreate checkout callback:", err);
+      await ctx.answerCbQuery().catch(() => {});
+      await ctx.reply("Помилка при створенні нового рахунку. Спробуйте пізніше.");
+    }
+  });
+
+  bot.action(WFP_REGULAR_CONSENT_MONTHLY, async (ctx) => {
+    try {
+      const precheck = await runMultimaskingCheckoutPrechecks(ctx);
+      if (!precheck.ok) return;
+      await ctx.answerCbQuery();
+      await fulfillNewSubscriptionCheckout(ctx, MONTHLY_SUBSCRIPTION_PLAN_CODE);
+    } catch (err) {
+      console.error("regular consent monthly:", err);
+      await ctx.answerCbQuery().catch(() => {});
+      await ctx.reply("Не вдалося створити рахунок. Спробуйте пізніше.");
+    }
+  });
+
+  bot.action(WFP_REGULAR_CONSENT_YEARLY, async (ctx) => {
+    try {
+      const precheck = await runMultimaskingCheckoutPrechecks(ctx);
+      if (!precheck.ok) return;
+      await ctx.answerCbQuery();
+      await fulfillNewSubscriptionCheckout(ctx, YEARLY_SUBSCRIPTION_PLAN_CODE);
+    } catch (err) {
+      console.error("regular consent yearly:", err);
+      await ctx.answerCbQuery().catch(() => {});
+      await ctx.reply("Не вдалося створити рахунок. Спробуйте пізніше.");
+    }
+  });
+
+  bot.action(WFP_REGULAR_CONSENT_RENEW, async (ctx) => {
+    try {
+      if (ctx.from?.id == null) return;
+      if (!isPrivateChat(ctx)) {
+        await ctx.answerCbQuery().catch(() => {});
+        return;
+      }
+      await ctx.answerCbQuery();
+      await fulfillRenewSubscriptionCheckout(ctx);
+    } catch (err) {
+      console.error("regular consent renew:", err);
+      await ctx.answerCbQuery().catch(() => {});
+      await ctx.reply("Помилка при оформленні продовження. Спробуйте пізніше.");
+    }
+  });
+
+  bot.action(WFP_REGULAR_CONSENT_CONTINUE, async (ctx) => {
+    try {
+      if (ctx.from?.id == null) return;
+      if (!isPrivateChat(ctx)) {
+        await ctx.answerCbQuery().catch(() => {});
+        return;
+      }
+      await ctx.answerCbQuery();
+      await fulfillContinueSubscriptionCheckout(ctx);
+    } catch (err) {
+      console.error("regular consent continue:", err);
+      await ctx.answerCbQuery().catch(() => {});
+      await ctx.reply("Помилка при відновленні оплати. Спробуйте пізніше.");
+    }
+  });
+
+  bot.action(WFP_REGULAR_CONSENT_RECREATE, async (ctx) => {
+    try {
+      if (ctx.from?.id == null) return;
+      if (!isPrivateChat(ctx)) {
+        await ctx.answerCbQuery().catch(() => {});
+        return;
+      }
+      await ctx.answerCbQuery();
+      await fulfillRecreateSubscriptionCheckout(ctx);
+    } catch (err) {
+      console.error("regular consent recreate:", err);
       await ctx.answerCbQuery().catch(() => {});
       await ctx.reply("Помилка при створенні нового рахунку. Спробуйте пізніше.");
     }
