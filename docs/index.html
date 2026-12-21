@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Что нужно сделать</title>
+  <style>
+    :root {
+      --bg: #e7eef3;
+      --card: #ffffff;
+      --text: #1c1c1c;
+      --muted: #8b939c;
+      --line: #e4ebf0;
+      --draft: #5c6b78;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    }
+    main {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 36px 20px 64px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 34px;
+      line-height: 1.15;
+      letter-spacing: -0.03em;
+    }
+    .draft {
+      margin: 0 0 22px;
+      color: var(--draft);
+      font-size: 15px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 18px 20px 16px;
+      margin: 0 0 12px;
+      display: grid;
+      grid-template-columns: 42px 1fr;
+      gap: 8px 10px;
+    }
+    .num {
+      color: var(--muted);
+      font-size: 18px;
+      font-weight: 600;
+      padding-top: 1px;
+    }
+    h2 {
+      margin: 0;
+      font-size: 18px;
+      line-height: 1.35;
+      font-weight: 700;
+    }
+    ul {
+      grid-column: 2;
+      margin: 4px 0 0;
+      padding: 0 0 0 18px;
+      color: #2c333a;
+      font-size: 15px;
+      line-height: 1.45;
+    }
+    li { margin: 0 0 4px; }
+    @media (max-width: 640px) {
+      h1 { font-size: 28px; }
+      .card { grid-template-columns: 36px 1fr; padding: 16px; }
+      h2 { font-size: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Что нужно сделать</h1>
+    <p class="draft">Заготовка. Пункты в квадратных скобках будут уточнены.</p>
+
+    <section class="card">
+      <div class="num">1.1</div>
+      <h2>Перенести код всех ботов в новый git-репозиторий.</h2>
+      <ul>
+        <li>Какие боты входят: [основной, консультации, poster, оплата и остальные — уточнить список].</li>
+        <li>Новый репозиторий: [ссылка].</li>
+        <li>Переносим код и историю. Файлы .env и ключи в репозиторий не кладём.</li>
+        <li>Доступ к новому репозиторию: [кто получает].</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <div class="num">1.2</div>
+      <h2>Перенести базу PostgreSQL на новый сервер.</h2>
+      <ul>
+        <li>Снять дамп с текущего сервера.</li>
+        <li>Поднять PostgreSQL на новом сервере и восстановить дамп.</li>
+        <li>Проверить, что таблицы и данные на месте.</li>
+        <li>Новая строка подключения: [хост, база, пользователь — без пароля на странице].</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <div class="num">1.3</div>
+      <h2>Развернуть проект на новом сервере: окружение Node.js, env-файлы и ключи каждого бота, автозапуск.</h2>
+      <ul>
+        <li>Поставить Node.js нужной версии.</li>
+        <li>Положить .env и ключи каждого бота отдельно, не в git.</li>
+        <li>Собрать проект и включить автозапуск процессов.</li>
+        <li>Проверить, что после перезагрузки сервера процессы поднимаются сами.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <div class="num">1.4</div>
+      <h2>Переключить ботов на новый сервер и проверить каждого: публикация, тесты, кабинет и остальные.</h2>
+      <ul>
+        <li>Переключить ботов на новый сервер.</li>
+        <li>Основной бот: [что проверить].</li>
+        <li>Консультации: [что проверить].</li>
+        <li>Оплата и кабинет: [что проверить].</li>
+        <li>Остальные процессы: [список].</li>
+        <li>Старый сервер не выключать, пока проверка не пройдена.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <div class="num">1.5</div>
+      <h2>Написать короткую инструкцию: как развернуть и запустить проект, где лежат настройки.</h2>
+      <ul>
+        <li>Где лежит код.</li>
+        <li>Где лежат .env и ключи.</li>
+        <li>Как собрать и запустить.</li>
+        <li>Как перезапустить процессы и где смотреть логи.</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>
